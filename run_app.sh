@@ -109,32 +109,84 @@ elif command -v hostname >/dev/null 2>&1; then
     fi
 fi
 
+# Check both advertised ports before opening a browser or starting either service.
+if ! "$PYTHON_EXE" - <<'PYTHON'
+import socket
+import sys
+
+for port in (8000, 5173):
+    with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            listener.bind(("0.0.0.0", port))
+        except OSError as error:
+            print(f"[LOI] Khong the su dung cong {port}: {error}", file=sys.stderr)
+            sys.exit(1)
+PYTHON
+then
+    exit 1
+fi
+
 BACKEND_PID=""
 FRONTEND_PID=""
 
 cleanup() {
     echo
     echo "[THONG BAO] Dang dung Backend va Frontend..."
-    if [ -n "${FRONTEND_PID:-}" ] && kill -0 "$FRONTEND_PID" 2>/dev/null; then
+    if [ -n "$FRONTEND_PID" ]; then
         kill "$FRONTEND_PID" 2>/dev/null || true
     fi
-    if [ -n "${BACKEND_PID:-}" ] && kill -0 "$BACKEND_PID" 2>/dev/null; then
+    if [ -n "$BACKEND_PID" ]; then
         kill "$BACKEND_PID" 2>/dev/null || true
     fi
     wait 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "[1/3] Dang khoi dong Backend API - FastAPI tren Port 8000..."
 "$PYTHON_EXE" -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload &
 BACKEND_PID=$!
 
 echo "[2/3] Dang khoi dong Frontend Web - React Vite tren Port 5173..."
-(cd "$SCRIPT_DIR/frontend" && exec npm run dev -- --host) &
+(cd "$SCRIPT_DIR/frontend" && exec ./node_modules/.bin/vite --host --port 5173 --strictPort) &
 FRONTEND_PID=$!
 
-echo "[3/3] Dang mo trinh duyet den giao dien he thong..."
-sleep 3
+echo "[3/3] Dang doi Frontend va Backend san sang..."
+if ! "$PYTHON_EXE" - "$BACKEND_PID" "$FRONTEND_PID" <<'PYTHON'
+import json
+import os
+import sys
+import time
+from urllib.error import URLError
+from urllib.request import ProxyHandler, build_opener
+
+processes = tuple(map(int, sys.argv[1:]))
+opener = build_opener(ProxyHandler({}))
+deadline = time.monotonic() + 45
+while time.monotonic() < deadline:
+    try:
+        for pid in processes:
+            os.kill(pid, 0)
+    except ProcessLookupError:
+        sys.exit("[LOI] Backend hoac Frontend dung trong khi khoi dong.")
+    try:
+        with opener.open("http://127.0.0.1:5173/api/health", timeout=1) as response:
+            health = json.load(response)
+        if health.get("service") == "waste-recognition-backend":
+            if not health.get("ai_model_loaded"):
+                print("[CANH BAO] Backend dang chay nhung mo hinh AI chua san sang.")
+            sys.exit(0)
+    except (TimeoutError, URLError, ValueError):
+        pass
+    time.sleep(0.5)
+sys.exit("[LOI] Qua 45 giay, chua ket noi duoc Frontend va Backend. Xem log phia tren.")
+PYTHON
+then
+    exit 1
+fi
+
 if command -v xdg-open >/dev/null 2>&1; then
     xdg-open "http://localhost:5173" >/dev/null 2>&1 &
 fi
@@ -158,4 +210,7 @@ echo "  - Nhan Ctrl+C trong cua so nay de dung ca Backend va Frontend."
 echo "=============================================================================="
 echo
 
-wait
+wait -n "$BACKEND_PID" "$FRONTEND_PID"
+status=$?
+echo "[LOI] Backend hoac Frontend da dung. Xem log phia tren." >&2
+exit "$((status == 0 ? 1 : status))"

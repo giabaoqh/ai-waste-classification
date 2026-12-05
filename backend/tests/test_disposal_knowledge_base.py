@@ -166,14 +166,15 @@ class TestEndToEndKnowledgeBaseIntegration(unittest.TestCase):
 
     def test_battery_input_receives_hazard_guidance(self):
         """Failure Mode 2 E2E test: Battery input receives hazardous guidance even if model predicts metal."""
-        battery_path = PROJECT_ROOT / "data" / "raw" / "kaggle_garbage" / "extracted" / "garbage_classification" / "battery" / "battery1.jpg"
+        # Use the sample from the dataset layout produced for the current checkpoint.
+        battery_path = PROJECT_ROOT / "data/model-upgrade/kaggle/battery/battery604.jpg"
         if not battery_path.exists():
             self.skipTest("Battery sample image not found")
 
         with open(battery_path, "rb") as f:
             bytes_data = f.read()
 
-        pred = process_waste_image_bytes(bytes_data, "battery1.jpg")
+        pred = process_waste_image_bytes(bytes_data, battery_path.name)
         self.assertTrue(pred.success)
         recom = pred.recommendation
         self.assertIn("pin", recom.label_vi.lower())

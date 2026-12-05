@@ -1,10 +1,7 @@
-"""
-Evaluate Gatekeeper on Real Waste vs Non-Waste images.
-"""
+"""Manual benchmark of the legacy ImageNet gatekeeper on waste and non-waste images."""
 
-import sys, os, urllib.request
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8")
+import sys
+import urllib.request
 from pathlib import Path
 from PIL import Image
 from io import BytesIO
@@ -12,13 +9,6 @@ import torch
 from torchvision import models, transforms
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-DEVICE = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-
-cached_path = Path(os.environ['USERPROFILE']) / '.cache' / 'torch' / 'hub' / 'checkpoints' / 'mobilenet_v3_large-5c1a4163.pth'
-state = torch.load(cached_path, map_location=DEVICE)
-imagenet_model = models.mobilenet_v3_large(weights=None)
-imagenet_model.load_state_dict(state)
-imagenet_model.to(DEVICE).eval()
 
 weights = models.MobileNet_V3_Large_Weights.DEFAULT
 categories = weights.meta["categories"]
@@ -50,8 +40,8 @@ transform = transforms.Compose([
     transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
 ])
 
-def check_image(pil_img):
-    t = transform(pil_img).unsqueeze(0).to(DEVICE)
+def check_image(pil_img, imagenet_model, device):
+    t = transform(pil_img).unsqueeze(0).to(device)
     with torch.no_grad():
         out = imagenet_model(t)
         probs = torch.softmax(out, dim=1)[0]
@@ -71,41 +61,51 @@ def check_image(pil_img):
             
     return True, "valid_waste", "Hợp lệ (Không phát hiện đối tượng ngoại lai)", top_preds
 
-# Test on Local RealWaste images
-real_waste_dir = PROJECT_ROOT / "data" / "raw" / "realwaste" / "extracted" / "realwaste-main" / "RealWaste"
-print("=" * 80)
-print("KIỂM THỬ TRÊN ẢNH RÁC THỰC TẾ (REALWASTE):")
-print("-" * 80)
-for cat in ["Plastic", "Paper", "Metal", "Glass", "Food Organics"]:
-    cat_dir = real_waste_dir / cat
-    if cat_dir.exists():
-        for img_path in list(cat_dir.glob("*.jpg"))[:3]:
-            img = Image.open(img_path).convert("RGB")
-            is_valid, status, reason, preds = check_image(img)
-            mark = "✅ PASS" if is_valid else "❌ FALSE POSITIVE"
-            print(f"{mark} [{cat:<14}] {img_path.name:<15} -> {status}: {reason}")
-            if not is_valid:
-                print(f"   Top-3: {preds[:3]}")
+def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+    imagenet_model = models.mobilenet_v3_large(weights=weights).to(device).eval()
 
-# Test on Non-Waste Public URLs
-public_urls = [
-    ("Human Portrait Face", "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=300"),
-    ("Person in office", "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=300"),
-    ("Golden Retriever Dog", "https://images.unsplash.com/photo-1552053831-71594a27632d?w=300"),
-    ("Living Room Sofa", "https://images.unsplash.com/photo-1555041469-a586c61ea9bc?w=300"),
-    ("Mountain Scenery", "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?w=300"),
-]
+    # Test on Local RealWaste images
+    real_waste_dir = PROJECT_ROOT / "data" / "raw" / "realwaste" / "extracted" / "realwaste-main" / "RealWaste"
+    print("=" * 80)
+    print("KIỂM THỬ TRÊN ẢNH RÁC THỰC TẾ (REALWASTE):")
+    print("-" * 80)
+    for cat in ["Plastic", "Paper", "Metal", "Glass", "Food Organics"]:
+        cat_dir = real_waste_dir / cat
+        if cat_dir.exists():
+            for img_path in list(cat_dir.glob("*.jpg"))[:3]:
+                img = Image.open(img_path).convert("RGB")
+                is_valid, status, reason, preds = check_image(img, imagenet_model, device)
+                mark = "✅ PASS" if is_valid else "❌ FALSE POSITIVE"
+                print(f"{mark} [{cat:<14}] {img_path.name:<15} -> {status}: {reason}")
+                if not is_valid:
+                    print(f"   Top-3: {preds[:3]}")
 
-print("\n" + "=" * 80)
-print("KIỂM THỬ TRÊN ẢNH KHÔNG PHẢI RÁC (NON-WASTE / OOD):")
-print("-" * 80)
-for desc, url in public_urls:
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=8.0) as resp:
-            img = Image.open(BytesIO(resp.read())).convert("RGB")
-            is_valid, status, reason, preds = check_image(img)
-            mark = "🛡️ CHẶN THÀNH CÔNG" if not is_valid else "⚠️ LỌT QUA (FALSE NEGATIVE)"
-            print(f"{mark} | {desc:<25} -> Status: {status} | {reason}")
-    except Exception as e:
-        print(f"Error: {e}")
+    # Test on Non-Waste Public URLs
+    public_urls = [
+        ("Human Portrait Face", "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=300"),
+        ("Person in office", "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=300"),
+        ("Golden Retriever Dog", "https://images.unsplash.com/photo-1552053831-71594a27632d?w=300"),
+        ("Living Room Sofa", "https://images.unsplash.com/photo-1555041469-a586c61ea9bc?w=300"),
+        ("Mountain Scenery", "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?w=300"),
+    ]
+
+    print("\n" + "=" * 80)
+    print("KIỂM THỬ TRÊN ẢNH KHÔNG PHẢI RÁC (NON-WASTE / OOD):")
+    print("-" * 80)
+    for desc, url in public_urls:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=8.0) as resp:
+                img = Image.open(BytesIO(resp.read())).convert("RGB")
+                is_valid, status, reason, preds = check_image(img, imagenet_model, device)
+                mark = "🛡️ CHẶN THÀNH CÔNG" if not is_valid else "⚠️ LỌT QUA (FALSE NEGATIVE)"
+                print(f"{mark} | {desc:<25} -> Status: {status} | {reason}")
+        except Exception as e:
+            print(f"Error: {e}")
+
+
+if __name__ == "__main__":
+    main()

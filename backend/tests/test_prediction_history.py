@@ -33,7 +33,7 @@ from backend.app.database import (
 )
 
 BASE_URL = "http://127.0.0.1:8000"
-PROJECT_ROOT = Path(r"D:\AI-Based Waste Recognition and Recycling Recommendation System")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def send_image_upload(url: str, img_bytes: bytes, filename: str = "test.jpg", content_type: str = "image/jpeg"):
